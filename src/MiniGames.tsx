@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RomanticAudio } from "./audio";
 
 type MiniGameProps = {
@@ -13,6 +13,52 @@ export function Glyph({ name, size = 24 }: { name: "heart" | "star" | "moon" | "
   if (name === "moon") return <svg {...common}><path d="M24.7 21.5A13 13 0 0 1 10.5 7.3 12 12 0 1 0 24.7 21.5Z" fill="currentColor" /><circle cx="22.8" cy="8.5" r="1.2" fill="currentColor" /><circle cx="27" cy="13" r=".8" fill="currentColor" /></svg>;
   if (name === "snow") return <svg {...common} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M16 3v26M4.7 9.5l22.6 13M4.7 22.5l22.6-13M12.3 6.4 16 10l3.7-3.6M12.3 25.6 16 22l3.7 3.6M6.8 13.2l5 .1-.1-5M25.2 18.8l-5-.1.1 5M6.8 18.8l5-.1-.1 5M25.2 13.2l-5 .1.1-5" /></svg>;
   return <svg {...common} fill="currentColor"><path d="m16 1.8 2.25 9.8L28 8l-3.6 9.2L31 21l-9.7-.6L22 31l-6-8.2L10 31l.7-10.6L1 21l6.6-3.8L4 8l9.75 3.6L16 1.8Z" /></svg>;
+}
+
+/**
+ * A button that reacts instantly on pointerdown (zero-latency feedback on
+ * touch) while the synthetic `click` that browsers fire right after the same
+ * interaction — and keyboard activation (Enter/Space) — is de-duplicated.
+ *
+ * Why: these mini-games used to bind BOTH onPointerDown and onClick to the
+ * same handler. A real tap fires both, so every tap ran twice: the star
+ * puzzle advanced two steps per tap and became unsolvable, the heart/ memory
+ * games processed each tap twice. `dispatch_event("pointerdown")` in the old
+ * tests never produced the following click, which is why the bug slipped
+ * through.
+ */
+function PressButton({ className, disabled, onPress, children, ...rest }: {
+  className?: string;
+  disabled?: boolean;
+  onPress: () => void;
+  children: React.ReactNode;
+  "aria-label"?: string;
+}) {
+  const lastPointerAt = useRef(-1e9);
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={disabled}
+      onPointerDown={(event) => {
+        if (disabled) return;
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        // keep the instant feedback but stop focus/scroll side effects
+        event.preventDefault();
+        lastPointerAt.current = performance.now();
+        onPress();
+      }}
+      onClick={() => {
+        if (disabled) return;
+        // the click that belongs to the pointerdown we just handled
+        if (performance.now() - lastPointerAt.current < 700) return;
+        onPress();
+      }}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
 }
 
 const heartBoard = [
@@ -97,18 +143,16 @@ export function HeartCollector({ audio, onComplete }: MiniGameProps) {
         {heartBoard.map((cell) => {
           const active = !caught.includes(cell.x);
           return (
-            <button
-              type="button"
+            <PressButton
               key={cell.x}
               className={`board-token ${cell.kind === "heart" ? "token-heart" : "token-snow"} ${active ? "" : "token-caught"}`}
-              onPointerDown={(event) => { event.preventDefault(); pick(cell.x, cell.kind); }}
-              onClick={() => pick(cell.x, cell.kind)}
+              onPress={() => pick(cell.x, cell.kind)}
               disabled={!active || won || lost}
               aria-label={cell.kind === "heart" ? "قلب لامع" : "رقاقة ثلج"}
             >
               <span className="token-orbit" />
               <Glyph name={cell.kind} size={23} />
-            </button>
+            </PressButton>
           );
         })}
       </div>
@@ -137,71 +181,138 @@ export function StarPuzzle({ audio, onComplete }: MiniGameProps) {
   const [step, setStep] = useState(0);
   const [mistake, setMistake] = useState(false);
   const [round, setRound] = useState(0);
+  const [showPressed, setShowPressed] = useState<number | null>(null);
   const timers = useRef<number[]>([]);
+  const flashTimer = useRef<number | null>(null);
   const settled = useRef(false);
 
-  const presentSequence = () => {
+  // Mirror of the phase/step so a tap is always evaluated against the LATEST
+  // values (a tap on the final beat of the demo lands in the same tick as the
+  // "play" phase switch and would otherwise be judged against stale state).
+  const modeRef = useRef<"show" | "play" | "done">("show");
+  const stepRef = useRef(0);
+  const pendingRef = useRef<number | null>(null);
+
+  const clearTimers = () => {
     timers.current.forEach(window.clearTimeout);
     timers.current = [];
+  };
+  const later = (fn: () => void, ms: number) => {
+    timers.current.push(window.setTimeout(fn, ms));
+  };
+  // visual "tap registered" flash — independent of the demo/retry timers
+  const flash = (index: number) => {
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    setShowPressed(index);
+    flashTimer.current = window.setTimeout(() => setShowPressed(null), 170);
+  };
+
+  const presentSequence = () => {
+    clearTimers();
+    modeRef.current = "show";
+    stepRef.current = 0;
+    // note: pendingRef is intentionally NOT cleared here — a tap made while the
+    // sequence was being replayed (or during the short mistake pause) is still
+    // honoured as soon as the board becomes playable again.
     setMode("show");
     setStep(0);
+    setMistake(false);
     setLit(null);
     const start = 300;
     const gap = 590;
     const litFor = 420;
     sequence.forEach((star, index) => {
-      timers.current.push(window.setTimeout(() => {
+      later(() => {
         setLit(star);
         audio?.tap();
-      }, start + index * gap));
-      timers.current.push(window.setTimeout(() => setLit(null), start + litFor + index * gap));
+      }, start + index * gap);
+      later(() => setLit(null), start + litFor + index * gap);
     });
-    timers.current.push(window.setTimeout(() => setMode("play"), start + sequence.length * gap + 90));
+    const playAt = start + sequence.length * gap + 90;
+    later(() => {
+      setLit(null);
+      modeRef.current = "play";
+      setMode("play");
+      // if she tapped during the demo, honour it now instead of dropping it
+      const pending = pendingRef.current;
+      pendingRef.current = null;
+      if (pending !== null) {
+        later(() => select(pending), 10);
+      }
+    }, playAt);
   };
+
+  useEffect(() => () => {
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+  }, []);
 
   useEffect(() => {
     presentSequence();
-    return () => timers.current.forEach(window.clearTimeout);
+    return clearTimers;
     // Start once; retry is triggered explicitly below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (step === sequence.length && mode === "play" && !settled.current) {
-      settled.current = true;
-      setMode("done");
-      audio?.success();
-    }
-  }, [step, mode, audio]);
-
-  const retry = () => {
-    setMistake(false);
+  const retry = useCallback(() => {
     settled.current = false;
     setRound((value) => value + 1);
     presentSequence();
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const select = (index: number) => {
-    if (mode !== "play") return;
-    if (sequence[step] === index) {
+    const currentMode = modeRef.current;
+    if (currentMode === "done") return;
+    if (currentMode === "show") {
+      // remember the tap and replay it when the demo ends
+      pendingRef.current = index;
+      flash(index);
+      return;
+    }
+    const expected = sequence[stepRef.current];
+    if (expected === index) {
       audio?.tap();
-      setStep((value) => value + 1);
+      stepRef.current += 1;
+      setStep(stepRef.current);
+      flash(index);
+      if (stepRef.current >= sequence.length && !settled.current) {
+        settled.current = true;
+        modeRef.current = "done";
+        setMode("done");
+        audio?.success();
+      }
     } else {
       audio?.wrong();
       setMistake(true);
-      window.setTimeout(retry, 520);
+      flash(index);
+      stepRef.current = 0;
+      setStep(0);
+      modeRef.current = "show"; // freeze input during the error pause
+      setMode("show"); // and say so, so the board never looks playable while frozen
+      clearTimers();
+      later(retry, 560);
     }
   };
 
+  const heading = mode === "show"
+    ? "راقبي ترتيب اللمعات…"
+    : mode === "done"
+      ? "وجدتِ الطريق الصحيح."
+      : `اختاري النجمة التالية · ${Math.min(step + 1, sequence.length)} من ${sequence.length}`;
+
   return (
     <div className="minigame-body puzzle-body">
-      <div className="puzzle-heading"><span className="eyebrow">لغز النجوم · المحاولة {round + 1}</span><p>{mode === "show" ? "راقبي ترتيب اللمعات…" : mode === "done" ? "وجدتِ الطريق الصحيح." : `اختاري النجمة التالية · ${Math.min(step + 1, sequence.length)} من ${sequence.length}`}</p></div>
-      <div className={`star-puzzle-board ${mode === "show" ? "watching" : ""}`}>
+      <div className="puzzle-heading"><span className="eyebrow">لغز النجوم · المحاولة {round + 1}</span><p>{heading}</p></div>
+      <div className={`star-puzzle-board ${mode === "show" ? "watching" : ""} ${mode === "done" ? "solved" : ""}`}>
         {[0, 1, 2, 3].map((index) => (
-          <button type="button" key={index} className={`puzzle-star ${lit === index ? "is-lit" : ""} ${mode === "done" ? "is-lit" : ""}`} onPointerDown={(event) => { event.preventDefault(); select(index); }}
-            onClick={() => select(index)} disabled={mode !== "play"} aria-label={`النجمة ${index + 1}`}>
+          <PressButton
+            key={index}
+            className={`puzzle-star ${lit === index ? "is-lit" : ""} ${showPressed === index ? "is-tapped" : ""} ${mode === "done" ? "is-lit" : ""}`}
+            onPress={() => select(index)}
+            aria-label={`النجمة ${index + 1}`}
+          >
             <span className="puzzle-star-ring" /><Glyph name="star" size={31} />
-          </button>
+          </PressButton>
         ))}
         <div className="puzzle-center"><span><Glyph name="heart" size={19} /></span></div>
       </div>
@@ -271,12 +382,15 @@ export function MemoryGame({ audio, onComplete }: MiniGameProps) {
         {cards.map((card, index) => {
           const revealed = selected.includes(index) || matched.includes(index);
           return (
-            <button type="button" key={card.id} className={`memory-card ${revealed ? "revealed" : ""} ${matched.includes(index) ? "matched" : ""}`} onPointerDown={(event) => { event.preventDefault(); pick(index); }}
-              onClick={() => pick(index)}
-              aria-label={revealed ? "بطاقة مكشوفة" : "بطاقة مخفية"}>
+            <PressButton
+              key={card.id}
+              className={`memory-card ${revealed ? "revealed" : ""} ${matched.includes(index) ? "matched" : ""}`}
+              onPress={() => pick(index)}
+              aria-label={revealed ? "بطاقة مكشوفة" : "بطاقة مخفية"}
+            >
               <span className="memory-card-back"><Glyph name="sparkle" size={21} /></span>
               <span className="memory-card-front"><Glyph name={card.face} size={31} /></span>
-            </button>
+            </PressButton>
           );
         })}
       </div>
