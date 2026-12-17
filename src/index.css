@@ -338,3 +338,15 @@ button, .direction-button, .board-token, .memory-card, .puzzle-star,
   .password-field input { height: 38px; }
   .unlock-button { min-height: 38px; margin-top: 8px; }
 }
+
+/* Star puzzle: immediate "tap registered" feedback on the pressed star */
+.puzzle-star.is-tapped {
+  color: #fff3d2;
+  border-color: rgba(255, 226, 160, .8);
+  background: radial-gradient(circle, rgba(246, 206, 138, .3), rgba(255, 255, 255, .05));
+  transform: scale(.93);
+}
+.puzzle-star.is-lit.is-tapped { transform: scale(1.02); }
+.puzzle-star { -webkit-user-select: none; user-select: none; }
+.star-puzzle-board.solved .puzzle-star { pointer-events: none; }
+.star-puzzle-board.watching .puzzle-star { cursor: default; }
