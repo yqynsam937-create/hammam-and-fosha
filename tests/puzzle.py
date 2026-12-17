@@ -156,12 +156,15 @@ def main():
                 return { x: (parseFloat(e.style.left)/100)*12 - 6, z: 5 - (parseFloat(e.style.top)/100)*9.8 };
             }""")
 
-        def drive_to(tx, tz, tol=0.45, timeout=30, run=True):
+        def drive_to(tx, tz, tol=0.6, timeout=24, run=True, stop_on_prompt=False):
+            """Walk to (tx, tz) with real held keys (the same input a player uses)."""
             t0 = time.time()
+            held = set()
             if run:
                 page.keyboard.down("Shift")
-            held = set()
             while time.time() - t0 < timeout:
+                if stop_on_prompt and page.query_selector(".interact-button"):
+                    break
                 p0 = pos()
                 if not p0:
                     break
@@ -169,17 +172,21 @@ def main():
                 if abs(dx) < tol and abs(dz) < tol:
                     break
                 want = set()
-                if dx > tol * 0.6: want.add("ArrowRight")
-                if dx < -tol * 0.6: want.add("ArrowLeft")
-                if dz < -tol * 0.6: want.add("ArrowUp")
-                if dz > tol * 0.6: want.add("ArrowDown")
+                if dx > tol * 0.5: want.add("ArrowRight")
+                if dx < -tol * 0.5: want.add("ArrowLeft")
+                if dz > tol * 0.5: want.add("ArrowDown")
+                if dz < -tol * 0.5: want.add("ArrowUp")
                 for k in want - held: page.keyboard.down(k)
                 for k in held - want: page.keyboard.up(k)
                 held = want
-                page.wait_for_timeout(90)
-            for k in list(held): page.keyboard.up(k)
+                page.wait_for_timeout(100)
+            for k in list(held):
+                page.keyboard.up(k)
             if run:
-                page.keyboard.up("Shift")
+                try:
+                    page.keyboard.up("Shift")
+                except Exception:
+                    pass
 
         for target in [(-4.15, 1.05), (4.2, -0.75), (-0.4, -4.05)]:
             drive_to(*target)
@@ -214,12 +221,12 @@ def main():
         for target in [(-4.35, -2.65), (4.3, -3.2)]:
             # approach at WALK speed: at low test frame rates a running step
             # overshoots the 1.3u interaction radius
-            drive_to(*target, tol=0.9, timeout=20, run=False)
-            for _ in range(6):
+            drive_to(*target, run=False, stop_on_prompt=True)
+            for _ in range(8):
                 if page.query_selector(".interact-button"):
                     break
-                drive_to(*target, tol=0.8, timeout=8, run=False)
-                page.wait_for_timeout(250)
+                drive_to(*target, run=False, stop_on_prompt=True, timeout=8, tol=0.7)
+                page.wait_for_timeout(300)
             page.locator(".interact-button").first.click(timeout=8000)
             page.wait_for_timeout(450)
             page.locator(".message-modal .modal-primary").click()
