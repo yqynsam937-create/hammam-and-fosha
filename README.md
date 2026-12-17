@@ -44,8 +44,17 @@ cp dist/app.html index.html
 python3 tests/playthrough.py file://$PWD/index.html            # مسار كامل على الكمبيوتر
 python3 tests/playthrough.py file://$PWD/index.html --mobile   # مسار كامل بمقاس الجوال
 python3 tests/touch.py file://$PWD/index.html                  # أزرار اللمس المتعدد
+python3 tests/puzzle.py file://$PWD/index.html                 # الألعاب المصغّرة بنقرات حقيقية (كمبيوتر)
+python3 tests/puzzle.py file://$PWD/index.html --mobile        # الألعاب المصغّرة بلمسات حقيقية (جوال)
+python3 tests/landscape.py file://$PWD/index.html              # تخطيط الوضع الأفقي
 python3 tests/bench.py                                         # قياس الأداء
 ```
+
+## سجلّ الإصلاحات
+
+- **لغز النجوم (إصلاح)**: كانت النجوم مربوطة بـ `onPointerDown` و`onClick` معاً، فالنقرة الواحدة تُقدّم خطوتين وتصبح المتتالية غير قابلة للحل. صار الإدخال يمرّ عبر `PressButton` (استجابة فورية باللمس + منع التكرار + دعم لوحة المفاتيح)، مع مراحل صريحة للغز، وحفظ اللمسة أثناء العرض، وإظهار مرحلة الإعادة عند الخطأ، وتأكيد بصري فوري للمسة.
+- **الوضع الأفقي على الجوال (إصلاح)**: بطاقة القفل كانت تنضغط في عمود بعرض 118px ويخرج زر الدخول عن الشاشة.
+- **الأداء**: حلقة رسم غير محدودة + محاكاة ١٢٠ هرتز، دمج الهندسة (٣٠٠ ← ١٥٨ نداء رسم)، جودة متكيّفة، تحكم فوري.
 
 ## الأداء
 
